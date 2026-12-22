@@ -11,6 +11,7 @@ src/
 │   └── google.js     # Client ID, scopes, carpeta raíz
 ├── domain/           # Lógica de negocio (pura, sin dependencias externas)
 │   ├── Photo.js      # Entidad: foto capturada
+│   ├── DriveLink.js  # Enlace de Drive de una foto (por ID o webViewLink)
 │   └── UploadManager.js  # Servicio: cola de subida con concurrencia
 ├── infrastructure/   # Adaptadores a servicios externos
 │   ├── GoogleAuth.js     # OAuth 2.0 con Google Identity Services
@@ -19,6 +20,7 @@ src/
 ├── hooks/            # React hooks (puente presentación ↔ infraestructura)
 │   ├── useAuth.js
 │   ├── useCamera.js
+│   ├── useCopyText.js    # Copiar al portapapeles con confirmación
 │   └── useUploadQueue.js
 ├── screens/          # Pantallas completas
 │   ├── AuthScreen.jsx
@@ -28,6 +30,7 @@ src/
 │   ├── ProjectSelector.jsx
 │   ├── ShutterButton.jsx
 │   ├── AspectPicker.jsx
+│   ├── LinkActions.jsx   # Abrir / copiar enlace de Drive
 │   ├── UploadStatusBar.jsx
 │   └── UploadQueueSheet.jsx
 ├── styles/

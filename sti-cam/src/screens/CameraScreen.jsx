@@ -139,14 +139,19 @@ export default function CameraScreen({
         {/* Upload status */}
         <div style={styles.sideSlot}>
           {queue.length > 0 && (
-            <div style={styles.miniStatus}>
+            <button
+              type="button"
+              onClick={() => setShowQueue(true)}
+              style={styles.miniStatus}
+              aria-label="Ver cola de subida y enlaces"
+            >
               <span style={{ color: uploadingCount > 0 ? colors.accent : colors.success, fontSize: 11, fontWeight: 600 }}>
                 {uploadingCount > 0 ? `⬆${uploadingCount}` : '✓'}
               </span>
               <span style={{ color: colors.textMuted, fontSize: 10 }}>
                 {doneCount}/{queue.length}
               </span>
-            </div>
+            </button>
           )}
         </div>
       </div>
@@ -227,7 +232,8 @@ const styles = {
     display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 4px',
   },
   miniStatus: {
-    display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2,
+    display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 2,
+    minWidth: 44, minHeight: 44, border: 'none', cursor: 'pointer', fontFamily: 'inherit',
     background: 'rgba(0,0,0,0.4)', padding: '6px 10px', borderRadius: radius.md,
     backdropFilter: 'blur(4px)',
   },

@@ -36,6 +36,11 @@ Screens (AuthScreen, HomeScreen, CameraScreen)
 3. `useUploadQueue` immediately persists the photo to IndexedDB (ArrayBuffer, not Blob — iOS PWA compatibility), then enqueues to `UploadManager`
 4. `UploadManager` runs max 2 concurrent uploads (`MAX_CONCURRENT=2`), retrying transient failures at 3s / 10s / 30s (`RETRY_DELAYS`). On success it calls `sheetsService.appendPhotoRow()` to log the photo in the project's Google Sheet
 
+**Drive links:**
+- `driveLink(fileId, webViewLink)` in `domain/DriveLink.js` is the only place links are built. Queue items derive theirs from the `driveFileId` emitted with `done` (no extra API call); demo mode has none, so no link is shown
+- Links can be opened/copied (`LinkActions`, `useCopyText`) from `UploadQueueSheet` (opened from `UploadStatusBar` on HomeScreen or the upload status button on CameraScreen), the photo viewer and multi-select
+- HomeScreen refreshes the gallery ~1.5s after the last upload of the selected project finishes, deferred while the viewer or select mode is open. **This automatic refresh must only list files, never call `syncSheetFromDrive()`**: `UploadManager` appends the row for the same photo after `done`, so syncing there would duplicate it. The sheet sync runs only on project change and manual refresh
+
 **Auth lifecycle:**
 - `GoogleAuth.js` uses Google Identity Services (GIS) token model (not OAuth redirect flow)
 - Token + user persisted in `localStorage` key `sti-cam-auth`; restored on load even if expired (offline-safe)
@@ -52,6 +57,10 @@ Screens (AuthScreen, HomeScreen, CameraScreen)
 **Project sync:**
 - `config/projects.js` keeps a localStorage cache (`sti-cam-projects`) as the fast path, with Drive as source-of-truth (`sti-cam-projects.json` in the `STI-Fotos` root folder)
 - Merges local + remote on init; writes to Drive fire-and-forget
+
+### MCP server (`mcp/`)
+
+Standalone Node package (own `package.json`): a local, read-only stdio MCP server so Claude Desktop on the user's PC can fetch photo links from Drive. Run `npm test` from `mcp/`; setup is in `mcp/README.md`. It depends on the Drive layout the app writes (`STI-Fotos/{project}`, `STI_000_{project}` sheet, `createdTime` = capture date, `properties.lat/lng`) — change both together. It needs a Desktop OAuth client in the same Google Cloud project as the PWA (`drive.file` only sees that project's files). Credentials live outside the repo.
 
 ### Infrastructure notes
 

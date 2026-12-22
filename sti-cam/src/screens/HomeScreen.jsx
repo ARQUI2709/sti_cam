@@ -2,6 +2,8 @@ import { useState, useEffect, useRef, useCallback, memo } from 'react';
 import { colors, font, spacing, radius, globalStyles } from '../styles/theme';
 import { getProject as getProjectById } from '../config/projects';
 import { createPhoto } from '../domain/Photo';
+import { driveLink } from '../domain/DriveLink';
+import { useCopyText } from '../hooks/useCopyText';
 import { normalizeOrientation } from '../infrastructure/ImageOrientation';
 import { getProjectFolderId, listFiles, deleteFile } from '../infrastructure/GoogleDrive';
 import { getOrCreateSheet, removePhotoRow, syncSheetFromDrive } from '../infrastructure/GoogleSheets';
@@ -9,10 +11,13 @@ import { GOOGLE_CLIENT_ID } from '../config/google';
 import { getAccessToken } from '../infrastructure/GoogleAuth';
 import ProjectSelector from '../components/ProjectSelector';
 import UploadStatusBar from '../components/UploadStatusBar';
+import UploadQueueSheet from '../components/UploadQueueSheet';
+import LinkActions, { copyLabel, feedbackStyle } from '../components/LinkActions';
 import Footer from '../components/Footer';
 import cameraImg from '../assets/camera.svg';
 import logoImg from '../assets/icon.svg';
 import shareImg from '../assets/share.svg';
+import linkImg from '../assets/link.svg';
 import infoImg from '../assets/info.svg';
 import deleteImg from '../assets/delete.svg';
 import logoutImg from '../assets/logout.svg';
@@ -91,6 +96,9 @@ const DriveImage = memo(function DriveImage({
 // without editing the source asset.
 const WHITE_FILTER = 'brightness(0) invert(1)';
 
+// Wait after the last finished upload so a batch causes a single refresh.
+const AUTO_REFRESH_DELAY_MS = 1500;
+
 const CamIconSmall = () => (
   <img src={logoImg} alt="STI-Cam" style={{ width: 36, height: 36, objectFit: 'contain'}} />
 );
@@ -98,6 +106,11 @@ const CamIconSmall = () => (
 const CamIconLarge = () => (
   <img src={cameraImg} alt="Cámara" style={{ width: 48, height: 48, objectFit: 'contain', filter: WHITE_FILTER }} />
 );
+
+// One link per line
+function joinLinks(photos) {
+  return photos.map((p) => driveLink(p.id, p.webViewLink)).join('\n');
+}
 
 function groupByDate(photos) {
   const groups = {};
@@ -162,7 +175,8 @@ export default function HomeScreen({
   const [visibleCount, setVisibleCount] = useState(30);
   const loadMoreRef = useRef(null);
   const [viewerIndex, setViewerIndex] = useState(null);
-  const [copied, setCopied] = useState(false);
+  const [showQueue, setShowQueue] = useState(false);
+  const { status: copyStatus, copy: copyLinks, reset: resetCopy } = useCopyText();
   const [sharing, setSharing] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -176,6 +190,9 @@ export default function HomeScreen({
   const touchStartY = useRef(0);
   const touchDeltaX = useRef(0);
   const touchDeltaY = useRef(0);
+
+  // The copied/error feedback belongs to one photo
+  useEffect(() => { resetCopy(); }, [viewerIndex, resetCopy]);
 
   // Show spinner whenever the viewed photo changes
   useEffect(() => {
@@ -296,7 +313,25 @@ export default function HomeScreen({
     setSelectedIds(new Set());
   }, []);
 
+  // Count uploads of the selected project that finish while this screen is
+  // mounted. Items already done on mount are covered by the initial listing.
+  const [pendingRefresh, setPendingRefresh] = useState(0);
+  const seenDone = useRef(null);
+  if (seenDone.current === null) {
+    seenDone.current = new Set(queue.filter((q) => q.status === 'done').map((q) => q.id));
+  }
   useEffect(() => {
+    let finished = false;
+    for (const q of queue) {
+      if (q.status !== 'done' || seenDone.current.has(q.id)) continue;
+      seenDone.current.add(q.id);
+      if (q.driveFileId && q.projectId === selectedProject) finished = true;
+    }
+    if (finished) setPendingRefresh((n) => n + 1);
+  }, [queue, selectedProject]);
+
+  useEffect(() => {
+    setPendingRefresh(0); // this listing already includes finished uploads
     if (!selectedProject || !project || !GOOGLE_CLIENT_ID) {
       setPhotos([]);
       return;
@@ -320,6 +355,26 @@ export default function HomeScreen({
     return () => { cancelled = true; };
   }, [selectedProject, refreshTick]);
 
+  // Background refresh after uploads finish. Lists files ONLY: it must not run
+  // syncSheetFromDrive, because UploadManager appends the sheet row for the same
+  // photo after 'done' and both writing it would duplicate the row.
+  // Any dependency change cancels it; pendingRefresh stays set, so it runs again
+  // once the viewer / selection is closed.
+  const refreshBlocked = viewerIndex !== null || selectMode || loadingPhotos || deleting;
+  useEffect(() => {
+    if (pendingRefresh === 0 || refreshBlocked || !project) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const files = await listFiles(await getProjectFolderId(project.name));
+        if (!cancelled) setPhotos(files);
+      } catch (e) {
+        console.warn('[gallery] background refresh failed, keeping current photos:', e);
+      }
+      if (!cancelled) setPendingRefresh(0);
+    }, AUTO_REFRESH_DELAY_MS);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [pendingRefresh, refreshBlocked, selectedProject]);
 
   // Load more photos when user scrolls to the bottom sentinel
   useEffect(() => {
@@ -351,13 +406,9 @@ export default function HomeScreen({
       if (navigator.canShare?.({ files: [file] })) {
         await navigator.share({ files: [file] });
       } else if (navigator.share) {
-        const shareUrl = photo.webViewLink || `https://drive.google.com/file/d/${photo.id}/view`;
-        await navigator.share({ url: shareUrl });
+        await navigator.share({ url: driveLink(photo.id, photo.webViewLink) });
       } else {
-        const shareUrl = photo.webViewLink || `https://drive.google.com/file/d/${photo.id}/view`;
-        await navigator.clipboard.writeText(shareUrl);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
+        await copyLinks(driveLink(photo.id, photo.webViewLink));
       }
     } catch { /* user cancelled or error */ }
     setSharing(false);
@@ -409,15 +460,11 @@ export default function HomeScreen({
         await navigator.share({ files });
       } else {
         // Fallback: share links as text
-        const links = selected
-          .map((p) => p.webViewLink || `https://drive.google.com/file/d/${p.id}/view`)
-          .join('\n');
+        const links = joinLinks(selected);
         if (navigator.share) {
           await navigator.share({ text: links });
         } else {
-          await navigator.clipboard.writeText(links);
-          setCopied(true);
-          setTimeout(() => setCopied(false), 2000);
+          await copyLinks(links);
         }
       }
     } catch { /* user cancelled or error */ }
@@ -559,8 +606,10 @@ export default function HomeScreen({
           doneCount={doneCount}
           offlineCount={offlineCount}
           onRetry={onRetrySync}
+          onOpen={() => setShowQueue(true)}
         />
       )}
+      {showQueue && <UploadQueueSheet queue={queue} onClose={() => setShowQueue(false)} />}
 
       {/* Inline Gallery */}
       {selectedProject && (
@@ -651,6 +700,13 @@ export default function HomeScreen({
             style={styles.selectionAction}
           >
             {sharing ? '...' : `Compartir ${selectedIds.size}`}
+          </button>
+          <button
+            onClick={() => copyLinks(joinLinks(photos.filter((p) => selectedIds.has(p.id))))}
+            aria-live="polite"
+            style={{ ...styles.selectionAction, ...feedbackStyle(copyStatus) }}
+          >
+            {copyLabel(copyStatus, 'Copiar enlaces')}
           </button>
           <button
             onClick={() => setConfirmDeleteSelected(true)}
@@ -757,7 +813,18 @@ export default function HomeScreen({
           {/* Footer con acciones */}
           <div style={styles.viewerFooter}>
             <button onClick={() => handleShare(photos[viewerIndex])} style={styles.actionBtn} title="Compartir">
-              <img src={shareImg} alt="Compartir" style={{ ...styles.actionIcon, opacity: (sharing || copied) ? 0.4 : 0.8 }} />
+              <img src={shareImg} alt="Compartir" style={{ ...styles.actionIcon, opacity: sharing ? 0.4 : 0.8 }} />
+            </button>
+            <button
+              onClick={() => copyLinks(driveLink(photos[viewerIndex].id, photos[viewerIndex].webViewLink))}
+              style={{ ...styles.actionBtn, ...styles.copyFeedback, ...feedbackStyle(copyStatus) }}
+              title="Copiar enlace"
+              aria-label={copyLabel(copyStatus, 'Copiar enlace')}
+              aria-live="polite"
+            >
+              {copyStatus === 'idle'
+                ? <img src={linkImg} alt="" style={styles.actionIcon} />
+                : copyLabel(copyStatus)}
             </button>
             <button onClick={() => setShowInfo(true)} style={styles.actionBtn} title="Informacion">
               <img src={infoImg} alt="Info" style={styles.actionIcon} />
@@ -810,6 +877,7 @@ export default function HomeScreen({
                     {new Date(p.createdTime).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })}
                   </p>
                   <p style={styles.infoFilename}>{p.name}</p>
+                  <LinkActions key={p.id} link={driveLink(p.id, p.webViewLink)} />
 
                   {/* EXIF table */}
                   {rows.length > 0 && (
@@ -1130,9 +1198,14 @@ const styles = {
     width: 56, height: 56, borderRadius: 10, background: 'rgba(255,255,255,0.06)',
     border: 'none', cursor: 'pointer', overflow: 'hidden', padding: 0,
   },
+  copyFeedback: {
+    fontSize: font.xs, fontWeight: 600, lineHeight: 1.2,
+    textAlign: 'center', fontFamily: font.family,
+  },
   actionIcon: { width: 40, height: 40, objectFit: 'cover', opacity: 0.8, display: 'block' },
   viewerFooter: {
-    display: 'flex', justifyContent: 'space-around', alignItems: 'center',
+    // Centred with a fixed gap so the last button clears the floating ⓘ button
+    display: 'flex', justifyContent: 'center', gap: 14, alignItems: 'center',
     padding: '12px 0',
     paddingBottom: 'max(12px, env(safe-area-inset-bottom, 0px))',
     flexShrink: 0, background: '#131618',
@@ -1228,15 +1301,15 @@ const styles = {
     position: 'fixed', bottom: 0, left: 0, right: 0, zIndex: 50,
     display: 'flex', gap: 10,
     padding: '12px 16px',
-    paddingBottom: 'max(12px, env(safe-area-inset-bottom, 0px))',
+    paddingBottom: 'max(52px, env(safe-area-inset-bottom, 0px))', // clears the ⓘ button
     background: '#1e1d24',
     borderTop: `1px solid ${colors.border}`,
     maxWidth: 480, margin: '0 auto',
   },
   selectionAction: {
-    flex: 1, padding: '12px', borderRadius: radius.md,
+    flex: '1 1 auto', padding: '12px 6px', borderRadius: radius.md,
     background: colors.bgInput, border: `1px solid ${colors.borderLight}`,
-    color: colors.textWhite, fontSize: font.base, fontWeight: 600,
+    color: colors.textWhite, fontSize: font.md, whiteSpace: 'nowrap', fontWeight: 600,
     cursor: 'pointer', fontFamily: font.family,
   },
   selectionActionDelete: {
