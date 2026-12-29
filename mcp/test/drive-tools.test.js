@@ -230,7 +230,7 @@ test('401: renueva una sola vez y luego pide login', async (t) => {
 
   rejected.length = 0;
   const bad = await connect(t, guarded('ninguno'), getToken);
-  assert.match(await bad.fail('listar_proyectos'), /npm run login/);
+  assert.match(await bad.fail('listar_proyectos'), /pnpm run login/);
   assert.equal(rejected.length, 1);
 });
 

@@ -55,14 +55,14 @@ test('renueva una sola vez con llamadas simultáneas, y otra vez tras un 401', a
 test('un login nuevo aplica sin reiniciar el servidor', async (t) => {
   const config = await setup(t, { token: expired });
   const getToken = createTokenGetter({ config, fetchFn: async () => json({ error: 'invalid_grant' }, 400) });
-  await assert.rejects(getToken(), /npm run login/);
+  await assert.rejects(getToken(), /pnpm run login/);
   await saveToken(config, { ...expired, access_token: 'fresco', refresh_token: 'r2', expires_at: Date.now() + 3_600_000 });
   assert.equal(await getToken(), 'fresco');
 });
 
 test('mensajes: sin sesión, sin cliente, cliente web, permiso inválido o faltante', async (t) => {
   const run = async (options) => createTokenGetter({ config: await setup(t, options), fetchFn: () => assert.fail() })();
-  await assert.rejects(run({}), /npm run login/);
+  await assert.rejects(run({}), /pnpm run login/);
   await assert.rejects(run({ token: expired, client: null }), /Falta el archivo/);
   await assert.rejects(run({ token: expired, client: { web: { client_id: 'x' } } }), /App de escritorio/);
   await assert.rejects(run({ token: expired, env: { STI_CAM_SCOPE: 'drive' } }), /no es válido/);

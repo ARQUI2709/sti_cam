@@ -32,6 +32,6 @@ test('stdio: arranca sin sesión, lista herramientas e indica cómo conectarse',
   for (const [name, args] of Object.entries(calls)) {
     const result = await client.callTool({ name, arguments: args });
     assert.equal(result.isError, true);
-    assert.match(result.content[0].text, /npm run login/);
+    assert.match(result.content[0].text, /pnpm run login/);
   }
 });

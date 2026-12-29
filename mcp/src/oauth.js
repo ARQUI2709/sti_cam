@@ -61,8 +61,8 @@ export async function login({
     const error = params.get('error');
     if (error) {
       throw new UserError(error === 'access_denied'
-        ? 'No se autorizó el acceso en Google. Ejecuta "npm run login" de nuevo cuando quieras conectarlo.'
-        : 'Google devolvió un error al autorizar. Ejecuta "npm run login" de nuevo.');
+        ? 'No se autorizó el acceso en Google. Ejecuta "pnpm run login" de nuevo cuando quieras conectarlo.'
+        : 'Google devolvió un error al autorizar. Ejecuta "pnpm run login" de nuevo.');
     }
     const data = await requestToken(fetchFn, client, {
       grant_type: 'authorization_code',
@@ -71,10 +71,10 @@ export async function login({
       redirect_uri: redirectUri,
     });
     if (!String(data.scope).split(' ').includes(scope)) {
-      throw new UserError('Falta el permiso de Google Drive. Ejecuta "npm run login" de nuevo y marca la casilla de Drive.');
+      throw new UserError('Falta el permiso de Google Drive. Ejecuta "pnpm run login" de nuevo y marca la casilla de Drive.');
     }
     if (!data.refresh_token) {
-      throw new UserError('Google no entregó una sesión permanente. Ejecuta "npm run login" de nuevo.');
+      throw new UserError('Google no entregó una sesión permanente. Ejecuta "pnpm run login" de nuevo.');
     }
     await saveToken(config, {
       access_token: data.access_token,
@@ -112,7 +112,7 @@ export async function login({
         }
       });
       timer = setTimeout(
-        () => reject(new UserError('Se agotó el tiempo de espera. Ejecuta "npm run login" de nuevo.')),
+        () => reject(new UserError('Se agotó el tiempo de espera. Ejecuta "pnpm run login" de nuevo.')),
         timeoutMs,
       );
 

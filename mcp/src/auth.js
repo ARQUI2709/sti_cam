@@ -17,7 +17,7 @@ const SCOPES = {
 };
 
 export const LOGIN_HINT =
-  'Abre una terminal en la carpeta "mcp" de STI-Cam, ejecuta "npm run login" y vuelve a preguntar.';
+  'Abre una terminal en la carpeta "mcp" de STI-Cam, ejecuta "pnpm run login" y vuelve a preguntar.';
 
 export function getConfig(env = process.env, platform = process.platform) {
   const base = platform === 'win32'
@@ -106,7 +106,7 @@ export async function requestToken(fetchFn, client, params) {
     throw new UserError(`La sesión de Google venció o fue revocada. ${LOGIN_HINT}`);
   }
   if (data.error === 'invalid_client' || data.error === 'deleted_client') {
-    throw new UserError('Google no reconoce el cliente OAuth. Descarga de nuevo client.json desde Google Cloud y ejecuta "npm run login".');
+    throw new UserError('Google no reconoce el cliente OAuth. Descarga de nuevo client.json desde Google Cloud y ejecuta "pnpm run login".');
   }
   throw new UserError(`Google rechazó la solicitud de acceso (HTTP ${res.status}). Inténtalo de nuevo.`);
 }

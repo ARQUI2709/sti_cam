@@ -4,6 +4,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Commands
 
+**Package manager: pnpm, never npm** (owner's preference). It applies to every command you run, document or tell the user to run, in `sti-cam/` and `mcp/`.
+
 All commands run from `sti-cam/`:
 
 ```bash
@@ -69,7 +71,7 @@ Screens (AuthScreen, HomeScreen, CameraScreen)
 
 ### MCP server (`mcp/`)
 
-Standalone Node package (own `package.json`): a local, read-only stdio MCP server so Claude Desktop on the user's PC can fetch photo links from Drive. Run `npm test` from `mcp/`; setup is in `mcp/README.md`. It depends on the Drive layout the app writes (`STI-Fotos/{project}`, `STI_000_{project}` sheet, `createdTime` = capture date, `properties.lat/lng`) — change both together. It needs a Desktop OAuth client in the same Google Cloud project as the PWA (`drive.file` only sees that project's files). Credentials live outside the repo.
+Standalone Node package (own `package.json`): a local, read-only stdio MCP server so Claude Desktop on the user's PC can fetch photo links from Drive. Run `pnpm test` from `mcp/` (sign-in is `pnpm run login`; plain `pnpm login` is the registry login); setup is in `mcp/README.md`. It depends on the Drive layout the app writes (`STI-Fotos/{project}`, `STI_000_{project}` sheet, `createdTime` = capture date, `properties.lat/lng`) — change both together. It needs a Desktop OAuth client in the same Google Cloud project as the PWA (`drive.file` only sees that project's files). Credentials live outside the repo.
 
 ### Infrastructure notes
 
