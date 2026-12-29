@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { initAuth, requestAccessToken, revokeToken, hasValidToken, getSavedUser } from '../infrastructure/GoogleAuth';
+import { clearImages } from '../infrastructure/DriveImages';
+import { clearGalleries } from '../infrastructure/GalleryCache';
 import { GOOGLE_CLIENT_ID } from '../config/google';
 
 /**
@@ -76,6 +78,9 @@ export function useAuth() {
 
   const signOut = useCallback(() => {
     revokeToken();
+    // Don't leave this account's photos on the device
+    clearImages();
+    clearGalleries();
     setUser(null);
   }, []);
 

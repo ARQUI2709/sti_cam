@@ -12,6 +12,9 @@ export default defineConfig({
       workbox: {
         // Cache all assets for offline use
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+        globIgnores: ['drive-images-sw.js'],
+        // Drive thumbnails, cached on the device by file ID
+        importScripts: ['drive-images-sw.js'],
         // Don't cache Google OAuth/API calls
         navigateFallback: '/sti_cam/index.html',
         navigateFallbackDenylist: [/^\/api/, /google/],

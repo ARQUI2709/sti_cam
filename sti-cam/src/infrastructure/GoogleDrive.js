@@ -16,6 +16,9 @@ const folderCache = new Map();
 // Carpetas que ya marcamos como públicas en esta sesión (evita llamadas repetidas)
 const publicFolders = new Set();
 
+// projectName → búsqueda de carpeta en curso
+const folderRequests = new Map();
+
 const API_TIMEOUT_MS = 30000;    // 30 s for metadata/search calls
 const UPLOAD_TIMEOUT_MS = 120000; // 2 min for upload requests
 
@@ -54,6 +57,8 @@ async function findFolder(name, parentId = 'root') {
   );
   const headers = await authHeaders();
   const res = await fetchWithTimeout(`${DRIVE_API}/files?q=${q}&fields=files(id,name)`, { headers });
+  // Un error no es "no existe": seguir crearía una carpeta duplicada
+  if (!res.ok) throw new Error(`Failed to find folder: ${res.status}`);
   const data = await res.json();
 
   const id = data.files?.[0]?.id || null;
@@ -118,20 +123,30 @@ async function setFolderPublic(folderId) {
  * con el enlace, tanto las nuevas como las ya existentes.
  * @returns {string} folder ID del proyecto
  */
-export async function getProjectFolderId(projectName) {
+export function getProjectFolderId(projectName) {
+  // Llamadas simultáneas (galería + subidas) comparten la misma búsqueda
+  if (!folderRequests.has(projectName)) {
+    folderRequests.set(projectName, resolveProjectFolder(projectName)
+      .finally(() => folderRequests.delete(projectName)));
+  }
+  return folderRequests.get(projectName);
+}
+
+async function resolveProjectFolder(projectName) {
   // 1. Carpeta raíz STI-Fotos
   let rootId = await findFolder(DRIVE_ROOT_FOLDER, 'root');
   if (!rootId) {
     rootId = await createFolder(DRIVE_ROOT_FOLDER, 'root');
   }
-  await setFolderPublic(rootId);
 
   // 2. Subcarpeta del proyecto
   let projectId = await findFolder(projectName, rootId);
   if (!projectId) {
     projectId = await createFolder(projectName, rootId);
   }
-  await setFolderPublic(projectId);
+
+  // En segundo plano: nunca falla y no hace falta para listar ni subir
+  setFolderPublic(rootId).then(() => setFolderPublic(projectId));
 
   return projectId;
 }
@@ -307,30 +322,42 @@ async function _resumableUpload(token, metadata, blob, mimeType, onProgress) {
   throw new Error('Upload ended without completion');
 }
 
-/**
- * Lista archivos de imagen en una carpeta.
- * @param {string} folderId - ID de la carpeta
- * @returns {Promise<Array<{id, name, thumbnailLink, webViewLink, createdTime}>>}
- */
-export async function listFiles(folderId) {
+/** Una página de imágenes de la carpeta, de la más reciente a la más antigua. */
+async function listPage(folderId, pageSize, pageToken) {
   const headers = await authHeaders();
   const q = encodeURIComponent(
     `'${folderId}' in parents and mimeType contains 'image/' and trashed=false`
   );
   const fields = `nextPageToken,files(id,name,thumbnailLink,webViewLink,createdTime,size,imageMediaMetadata,properties)`;
+  const url = `${DRIVE_API}/files?q=${q}&fields=${fields}&orderBy=createdTime desc&pageSize=${pageSize}${pageToken ? `&pageToken=${pageToken}` : ''}`;
+  const res = await fetchWithTimeout(url, { headers });
+  if (!res.ok) throw new Error(`Failed to list files: ${res.status}`);
+  return res.json();
+}
+
+/**
+ * Lista todas las imágenes de una carpeta.
+ * @param {string} folderId - ID de la carpeta
+ * @returns {Promise<Array<{id, name, thumbnailLink, webViewLink, createdTime}>>}
+ */
+export async function listFiles(folderId) {
   const all = [];
   let pageToken = null;
-
   do {
-    const url = `${DRIVE_API}/files?q=${q}&fields=${fields}&orderBy=createdTime desc&pageSize=1000${pageToken ? `&pageToken=${pageToken}` : ''}`;
-    const res = await fetchWithTimeout(url, { headers });
-    if (!res.ok) throw new Error(`Failed to list files: ${res.status}`);
-    const data = await res.json();
+    const data = await listPage(folderId, 1000, pageToken);
     all.push(...(data.files || []));
     pageToken = data.nextPageToken || null;
   } while (pageToken);
-
   return all;
+}
+
+/**
+ * Solo las imágenes más recientes: responde mucho antes que la lista completa.
+ * @returns {Promise<{files: Array, complete: boolean}>} complete: no hay más
+ */
+export async function listRecentFiles(folderId, count) {
+  const data = await listPage(folderId, count);
+  return { files: data.files || [], complete: !data.nextPageToken };
 }
 
 /**

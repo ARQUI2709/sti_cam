@@ -1,18 +1,24 @@
-import { useState, useEffect, useRef, useCallback, memo } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { colors, font, spacing, radius, globalStyles } from '../styles/theme';
 import { getProject as getProjectById } from '../config/projects';
 import { createPhoto } from '../domain/Photo';
 import { driveLink } from '../domain/DriveLink';
 import { useCopyText } from '../hooks/useCopyText';
 import { normalizeOrientation } from '../infrastructure/ImageOrientation';
-import { getProjectFolderId, listFiles, deleteFile } from '../infrastructure/GoogleDrive';
+import { useScrollLock } from '../hooks/useScrollLock';
+import { getProjectFolderId, listFiles, listRecentFiles, deleteFile } from '../infrastructure/GoogleDrive';
 import { getOrCreateSheet, removePhotoRow, syncSheetFromDrive } from '../infrastructure/GoogleSheets';
+import { cachedImageUrl, signedImageUrl, forgetImage } from '../infrastructure/DriveImages';
+import { loadGallery, saveGallery, removeFromGallery } from '../infrastructure/GalleryCache';
 import { GOOGLE_CLIENT_ID } from '../config/google';
-import { getAccessToken } from '../infrastructure/GoogleAuth';
+import { getAccessToken, getSavedUser } from '../infrastructure/GoogleAuth';
 import ProjectSelector from '../components/ProjectSelector';
 import UploadStatusBar from '../components/UploadStatusBar';
 import UploadQueueSheet from '../components/UploadQueueSheet';
 import LinkActions, { copyLabel, feedbackStyle } from '../components/LinkActions';
+import PhotoGrid from '../components/PhotoGrid';
+import ThumbStrip from '../components/ThumbStrip';
+import DriveImage from '../components/DriveImage';
 import Footer from '../components/Footer';
 import cameraImg from '../assets/camera.svg';
 import logoImg from '../assets/icon.svg';
@@ -23,81 +29,15 @@ import deleteImg from '../assets/delete.svg';
 import logoutImg from '../assets/logout.svg';
 import galleryIcon from '../assets/images.svg';
 
-/**
- * Loads a Drive image using the current user's OAuth token.
- * Avoids 403 errors caused by signed thumbnailLink URLs that are user-specific.
- */
-// Screen-sized image for the full-screen viewer. Drive's thumbnailLink is a
-// signed URL ending in a size suffix (e.g. `=s220`); bumping it to `=s1000`
-// yields a sharp, screen-resolution image (~100–300KB) that loads fast instead
-// of the multi-MB original — and it's a plain GET the browser can cache.
-const VIEWER_THUMB_SIZE = 1000;
-function hiResThumb(link) {
-  if (!link) return null;
-  return link.replace(/=s\d+(-c)?$/, `=s${VIEWER_THUMB_SIZE}`);
-}
-
-/**
- * DriveImage — three sources, in priority order:
- *
- * thumbnail=true  → uses thumbnailLink directly (signed URL, no auth, ~50KB).
- *                   Fast for grids. Requires the `thumbUrl` prop.
- *
- * hiResUrl set    → uses a screen-sized signed thumbnail directly (viewer).
- *                   No auth, browser-cacheable.
- *
- * otherwise       → downloads the full file via authenticated fetch
- *                   (fallback when no thumbnailLink exists).
- */
-const DriveImage = memo(function DriveImage({
-  fileId, thumbUrl, thumbnail = false, hiResUrl = null,
-  style, alt = '', loading = 'eager', imgRef, onLoad,
-}) {
-  const [src, setSrc] = useState(
-    thumbnail && thumbUrl ? thumbUrl : (hiResUrl || null)
-  );
-
-  useEffect(() => {
-    if (thumbnail && thumbUrl) {
-      setSrc(thumbUrl);
-      return;
-    }
-    // Screen-sized signed thumbnail — no auth, browser-cacheable.
-    if (hiResUrl) {
-      setSrc(hiResUrl);
-      return;
-    }
-    // Fallback: full-resolution authenticated fetch (no thumbnailLink).
-    let revoked = false;
-    let objectUrl = null;
-    setSrc(null); // clear previous photo while loading
-    getAccessToken().then((token) =>
-      fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-    ).then((res) => res.blob())
-      .then((blob) => {
-        if (!revoked) {
-          objectUrl = URL.createObjectURL(blob);
-          setSrc(objectUrl);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      revoked = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [fileId, thumbnail, thumbUrl, hiResUrl]);
-
-  return <img ref={imgRef} src={src || ''} alt={alt} style={style} loading={loading} onLoad={onLoad} />;
-});
-
 // brightness(0) invert(1) recolors the (otherwise grey) SVG to #ffffff here only,
 // without editing the source asset.
 const WHITE_FILTER = 'brightness(0) invert(1)';
 
 // Wait after the last finished upload so a batch causes a single refresh.
 const AUTO_REFRESH_DELAY_MS = 1500;
+
+const PAGE = 45;          // photos added to the grid at a time
+const RECENT_COUNT = 60;  // quick first request while the full list loads
 
 const CamIconSmall = () => (
   <img src={logoImg} alt="STI-Cam" style={{ width: 36, height: 36, objectFit: 'contain'}} />
@@ -108,18 +48,13 @@ function joinLinks(photos) {
   return photos.map((p) => driveLink(p.id, p.webViewLink)).join('\n');
 }
 
-function groupByDate(photos) {
-  const groups = {};
-  for (const photo of photos) {
-    const date = photo.createdTime
-      ? new Date(photo.createdTime).toLocaleDateString('es-CO', {
-          weekday: 'short', day: 'numeric', month: 'short', year: 'numeric',
-        })
-      : 'Sin fecha';
-    if (!groups[date]) groups[date] = [];
-    groups[date].push(photo);
-  }
-  return Object.entries(groups);
+// Puts the newest photos from Drive on top of a saved list. Within the period they
+// cover, Drive decides: photos deleted there disappear.
+function mergeRecent({ files, complete }, saved) {
+  if (complete || !files.length) return files;
+  const ids = new Set(files.map((f) => f.id));
+  const oldest = files[files.length - 1].createdTime;
+  return [...files, ...saved.filter((p) => p.createdTime <= oldest && !ids.has(p.id))];
 }
 
 export default function HomeScreen({
@@ -168,9 +103,18 @@ export default function HomeScreen({
   const [photos, setPhotos] = useState([]);
   const [loadingPhotos, setLoadingPhotos] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
-  const [visibleCount, setVisibleCount] = useState(30);
+  const [visibleCount, setVisibleCount] = useState(PAGE);
   const loadMoreRef = useRef(null);
-  const [viewerIndex, setViewerIndex] = useState(null);
+  const [galleryError, setGalleryError] = useState(false);
+  // The open photo is tracked by ID so a list refresh can't swap it for another one
+  const [viewerId, setViewerId] = useState(null);
+  const viewerIndex = useMemo(() => {
+    const i = viewerId === null ? -1 : photos.findIndex((p) => p.id === viewerId);
+    return i === -1 ? null : i;
+  }, [photos, viewerId]);
+  const [loadedViewId, setLoadedViewId] = useState(null);
+  const viewerLoading = loadedViewId !== viewerId;
+  useScrollLock(viewerIndex !== null);
   const [showQueue, setShowQueue] = useState(false);
   const { status: copyStatus, copy: copyLinks, reset: resetCopy } = useCopyText();
   const [sharing, setSharing] = useState(false);
@@ -178,68 +122,28 @@ export default function HomeScreen({
   const [deleting, setDeleting] = useState(false);
   const [confirmDeletePhoto, setConfirmDeletePhoto] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
-  const [viewerLoading, setViewerLoading] = useState(false);
-  const thumbStripRef = useRef(null);
-  const isProgrammaticScroll = useRef(false);
-  const scrollSyncTimer = useRef(null);
   const touchStartX = useRef(0);
   const touchStartY = useRef(0);
   const touchDeltaX = useRef(0);
   const touchDeltaY = useRef(0);
 
   // The copied/error feedback belongs to one photo
-  useEffect(() => { resetCopy(); }, [viewerIndex, resetCopy]);
+  useEffect(() => { resetCopy(); }, [viewerId, resetCopy]);
 
-  // Show spinner whenever the viewed photo changes
+  // Closing unmounts the image, so reopening the same photo loads it again
   useEffect(() => {
-    if (viewerIndex !== null) setViewerLoading(true);
+    if (viewerIndex === null) setLoadedViewId(null);
   }, [viewerIndex]);
 
-  // Warm the browser cache for the neighbouring photos (±2) so swiping is
-  // instant. Hi-res thumbnails are plain signed GETs, so a bare Image() is
-  // enough — the browser handles caching; no object URLs to track or revoke.
+  // Warm the cache for the neighbouring photos (±2) so swiping is instant.
   useEffect(() => {
     if (viewerIndex === null) return;
-    [viewerIndex - 2, viewerIndex - 1, viewerIndex + 1, viewerIndex + 2]
-      .filter((i) => i >= 0 && i < photos.length)
+    [viewerIndex + 1, viewerIndex - 1, viewerIndex + 2, viewerIndex - 2]
+      .filter((i) => photos[i]?.thumbnailLink)
       .forEach((i) => {
-        const url = hiResThumb(photos[i]?.thumbnailLink);
-        if (url) new Image().src = url;
+        new Image().src = cachedImageUrl(photos[i], 'view') || signedImageUrl(photos[i], 'view');
       });
   }, [viewerIndex, photos]);
-
-  // Thumbnail strip ↔ viewer sync. The strip stride is one thumbnail (56px) plus
-  // its gap (3px). The fixed centre selector sits over scrollLeft = index * STRIDE.
-  const THUMB_STRIDE = 59;
-
-  // Centre the active thumbnail under the selector when the photo changes via
-  // swipe or tap. The guard skips the scroll when the strip is already centred
-  // there (i.e. the change came *from* the user scrolling), breaking the loop.
-  useEffect(() => {
-    const strip = thumbStripRef.current;
-    if (!strip || viewerIndex === null) return;
-    const target = viewerIndex * THUMB_STRIDE;
-    if (Math.abs(strip.scrollLeft - target) < THUMB_STRIDE / 2) return;
-    isProgrammaticScroll.current = true;
-    strip.scrollTo({ left: target, behavior: 'smooth' });
-  }, [viewerIndex]);
-
-  // As the strip scrolls, select the thumbnail resting under the centre selector.
-  // Debounced so it fires once the scroll settles — for a user scroll it commits
-  // the new index; for our own programmatic scroll it just clears the flag.
-  const handleStripScroll = useCallback(() => {
-    const strip = thumbStripRef.current;
-    if (!strip) return;
-    clearTimeout(scrollSyncTimer.current);
-    scrollSyncTimer.current = setTimeout(() => {
-      if (isProgrammaticScroll.current) {
-        isProgrammaticScroll.current = false;
-        return;
-      }
-      const idx = Math.max(0, Math.min(photos.length - 1, Math.round(strip.scrollLeft / THUMB_STRIDE)));
-      setViewerIndex((cur) => (idx !== cur ? idx : cur));
-    }, 80);
-  }, [photos.length]);
 
   const handleTouchStart = useCallback((e) => {
     touchStartX.current = e.touches[0].clientX;
@@ -263,7 +167,7 @@ export default function HomeScreen({
       // Vertical gesture
       if (dy > V_THRESHOLD) {
         // Pull down → close viewer
-        setViewerIndex(null);
+        setViewerId(null);
         setConfirmDeletePhoto(false);
       } else if (dy < -V_THRESHOLD) {
         // Pull up → open info panel
@@ -272,14 +176,14 @@ export default function HomeScreen({
     } else {
       // Horizontal swipe → navigate
       if (dx > H_THRESHOLD && viewerIndex > 0) {
-        setViewerIndex(viewerIndex - 1);
+        setViewerId(photos[viewerIndex - 1].id);
       } else if (dx < -H_THRESHOLD && viewerIndex < photos.length - 1) {
-        setViewerIndex(viewerIndex + 1);
+        setViewerId(photos[viewerIndex + 1].id);
       }
     }
     touchDeltaX.current = 0;
     touchDeltaY.current = 0;
-  }, [viewerIndex, photos.length]);
+  }, [viewerIndex, photos]);
 
   // Pull-down on info panel to close it
   const infoTouchStartY = useRef(0);
@@ -326,28 +230,59 @@ export default function HomeScreen({
     if (finished) setPendingRefresh((n) => n + 1);
   }, [queue, selectedProject]);
 
+  // Load the gallery in stages, each one replacing the previous: the copy saved on
+  // this device (instant), the newest photos, and the full list (thousands of
+  // photos take several seconds).
+  const photosRef = useRef(photos);
+  photosRef.current = photos;
+  const shownProject = useRef(null);
   useEffect(() => {
     setPendingRefresh(0); // this listing already includes finished uploads
-    if (!selectedProject || !project || !GOOGLE_CLIENT_ID) {
+    const isRefresh = shownProject.current === selectedProject && photosRef.current.length > 0;
+    shownProject.current = selectedProject;
+    if (!isRefresh) {
       setPhotos([]);
-      return;
+      setViewerId(null);
+      setVisibleCount(PAGE);
     }
+    setGalleryError(false);
+    if (!selectedProject || !project || !GOOGLE_CLIENT_ID) return;
+
     let cancelled = false;
+    let stage = 0;
+    const show = (nextStage, files) => {
+      if (cancelled || nextStage < stage) return;
+      stage = nextStage;
+      setPhotos(files);
+    };
+    const { name } = project;
     setLoadingPhotos(true);
-    getProjectFolderId(project.name)
+
+    const saved = isRefresh
+      ? Promise.resolve(photosRef.current)
+      : loadGallery(name).then((list) => {
+          if (list) show(1, list);
+          return list || [];
+        });
+
+    getProjectFolderId(name)
       .then(async (folderId) => {
+        listRecentFiles(folderId, RECENT_COUNT)
+          .then(async (recent) => show(2, mergeRecent(recent, await saved)))
+          .catch(() => {}); // the full list below reports errors
         const files = await listFiles(folderId);
-        if (!cancelled) {
-          setPhotos(files);
-          setVisibleCount(30);
-          setLoadingPhotos(false);
-        }
+        show(3, files);
+        if (getSavedUser()) saveGallery(name, files); // unless signed out meanwhile
+        if (!cancelled) setLoadingPhotos(false);
         // Backfill sheet in background — does not block gallery render
-        getOrCreateSheet(project.name, folderId)
+        getOrCreateSheet(name, folderId)
           .then((spreadsheetId) => syncSheetFromDrive(spreadsheetId, files))
           .catch((e) => console.warn('[sheet] sync from Drive failed (non-critical):', e));
       })
-      .catch(() => { if (!cancelled) { setPhotos([]); setLoadingPhotos(false); } });
+      .catch((e) => {
+        console.warn('[gallery] listing failed, keeping saved photos:', e);
+        if (!cancelled) { setLoadingPhotos(false); setGalleryError(true); }
+      });
     return () => { cancelled = true; };
   }, [selectedProject, refreshTick]);
 
@@ -364,6 +299,7 @@ export default function HomeScreen({
       try {
         const files = await listFiles(await getProjectFolderId(project.name));
         if (!cancelled) setPhotos(files);
+        saveGallery(project.name, files);
       } catch (e) {
         console.warn('[gallery] background refresh failed, keeping current photos:', e);
       }
@@ -379,10 +315,10 @@ export default function HomeScreen({
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries[0].isIntersecting) {
-          setVisibleCount((c) => c + 30);
+          setVisibleCount((c) => c + PAGE);
         }
       },
-      { rootMargin: '200px' }
+      { rootMargin: '1500px' } // ~2 screens ahead, so images are ready on arrival
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
@@ -410,14 +346,21 @@ export default function HomeScreen({
     setSharing(false);
   };
 
+  // Remove deleted photos from the screen and from this device
+  const dropPhotos = (ids) => {
+    const gone = new Set(ids);
+    setPhotos((prev) => prev.filter((p) => !gone.has(p.id)));
+    if (project) removeFromGallery(project.name, ids);
+    ids.forEach((id) => forgetImage(id));
+  };
+
   const handleDeletePhoto = async (photo) => {
     setDeleting(true);
     try {
       await deleteFile(photo.id);
-      setPhotos((prev) => prev.filter((p) => p.id !== photo.id));
-      if (viewerIndex >= photos.length - 1) {
-        setViewerIndex(photos.length > 1 ? photos.length - 2 : null);
-      }
+      // Show the next photo, or the previous one if this was the last
+      setViewerId((photos[viewerIndex + 1] || photos[viewerIndex - 1])?.id ?? null);
+      dropPhotos([photo.id]);
       setConfirmDeletePhoto(false);
       if (project) {
         try {
@@ -473,7 +416,7 @@ export default function HomeScreen({
     try {
       const ids = [...selectedIds];
       await Promise.all(ids.map((id) => deleteFile(id)));
-      setPhotos((prev) => prev.filter((p) => !selectedIds.has(p.id)));
+      dropPhotos(ids);
       if (project) {
         try {
           const folderId = await getProjectFolderId(project.name);
@@ -491,18 +434,7 @@ export default function HomeScreen({
     setDeleting(false);
   };
 
-  // Scroll thumbnail strip to keep active thumb visible
-  useEffect(() => {
-    if (viewerIndex === null || !thumbStripRef.current) return;
-    const strip = thumbStripRef.current;
-    const thumb = strip.children[viewerIndex];
-    if (thumb) {
-      thumb.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
-    }
-  }, [viewerIndex]);
-
-  const visiblePhotos = photos.slice(0, visibleCount);
-  const dateGroups = groupByDate(visiblePhotos);
+  const visiblePhotos = useMemo(() => photos.slice(0, visibleCount), [photos, visibleCount]);
 
   return (
     <div style={styles.container}>
@@ -619,45 +551,25 @@ export default function HomeScreen({
             )}
           </div>
 
-          {loadingPhotos && (
+          {loadingPhotos && photos.length === 0 && (
             <div style={styles.galleryLoading}>
               <div style={styles.spinner} />
             </div>
           )}
 
           {!loadingPhotos && photos.length === 0 && (
-            <p style={styles.galleryEmpty}>Sin fotos aun. Toma la primera.</p>
+            <p style={styles.galleryEmpty}>
+              {galleryError ? 'No se pudo cargar la galería. Toca ↻ para reintentar.' : 'Sin fotos aún. Importa la primera.'}
+            </p>
           )}
 
-          {!loadingPhotos && dateGroups.map(([date, groupPhotos]) => (
-            <div key={date}>
-              <div style={styles.dateHeader}>{date}</div>
-              <div style={styles.grid}>
-                {groupPhotos.map((photo) => {
-                  const idx = photos.findIndex((p) => p.id === photo.id);
-                  const isSelected = selectedIds.has(photo.id);
-                  return (
-                    <div
-                      key={photo.id}
-                      onClick={() => selectMode ? toggleSelect(photo.id) : setViewerIndex(idx)}
-                      style={{
-                        ...styles.gridItem,
-                        ...(isSelected ? styles.gridItemSelected : {}),
-                      }}
-                    >
-                      <DriveImage fileId={photo.id} thumbUrl={photo.thumbnailLink} thumbnail style={styles.gridImg} loading="lazy" />
-                      {selectMode && (
-                        <div style={{ ...styles.checkOverlay, ...(isSelected ? styles.checkOverlayActive : {}) }}>
-                          {isSelected && <div style={styles.checkMark}>✓</div>}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-          {!loadingPhotos && visibleCount < photos.length && (
+          <PhotoGrid
+            photos={visiblePhotos}
+            selectMode={selectMode}
+            selectedIds={selectedIds}
+            onPress={selectMode ? toggleSelect : setViewerId}
+          />
+          {visibleCount < photos.length && (
             <div ref={loadMoreRef} style={{ height: 1 }} />
           )}
         </div>
@@ -714,7 +626,7 @@ export default function HomeScreen({
         <div style={styles.viewer}>
           {/* Header estilo iPhone */}
           <div style={styles.viewerHeader}>
-            <button onClick={() => { setViewerIndex(null); setConfirmDeletePhoto(false); }} style={styles.viewerBack}>
+            <button onClick={() => { setViewerId(null); setConfirmDeletePhoto(false); }} style={styles.viewerBack}>
               ‹
             </button>
             <div style={styles.viewerHeaderCenter}>
@@ -740,21 +652,16 @@ export default function HomeScreen({
             onTouchEnd={handleTouchEnd}
           >
             {/* Thumbnail placeholder — shows instantly from browser cache */}
-            {viewerLoading && photos[viewerIndex].thumbnailLink && (
-              <img
-                src={photos[viewerIndex].thumbnailLink}
-                alt=""
-                style={{ ...styles.viewerImg, filter: 'blur(8px)', transform: 'scale(1.05)', opacity: 0.6, position: 'absolute' }}
-              />
+            {viewerLoading && (
+              <DriveImage key={`t${viewerId}`} photo={photos[viewerIndex]} style={styles.viewerPlaceholder} />
             )}
             <DriveImage
-              key={photos[viewerIndex].id}
-              fileId={photos[viewerIndex].id}
-              hiResUrl={hiResThumb(photos[viewerIndex].thumbnailLink)}
+              key={viewerId}
+              photo={photos[viewerIndex]}
+              kind="view"
               style={{ ...styles.viewerImg, opacity: viewerLoading ? 0 : 1, transition: 'opacity 0.2s ease' }}
               alt={photos[viewerIndex].name}
-              loading="eager"
-              onLoad={() => setViewerLoading(false)}
+              onLoad={() => setLoadedViewId(viewerId)}
             />
             {viewerLoading && (
               <div style={styles.viewerSpinner}>
@@ -763,24 +670,7 @@ export default function HomeScreen({
             )}
           </div>
 
-          {/* Tira de thumbnails — selector fijo en el centro, las miniaturas se desplazan por debajo */}
-          <div style={styles.thumbStripWrap}>
-            <div style={styles.thumbSelector} />
-            <div style={styles.thumbStrip} ref={thumbStripRef} onScroll={handleStripScroll}>
-              {photos.map((photo, idx) => (
-                <div
-                  key={photo.id}
-                  onClick={() => setViewerIndex(idx)}
-                  style={{
-                    ...styles.thumbItem,
-                    ...(idx === viewerIndex ? styles.thumbItemActive : {}),
-                  }}
-                >
-                  <DriveImage fileId={photo.id} thumbUrl={photo.thumbnailLink} thumbnail style={styles.thumbItemImg} loading="lazy" />
-                </div>
-              ))}
-            </div>
-          </div>
+          <ThumbStrip photos={photos} index={viewerIndex} onSelect={setViewerId} />
 
           {/* Footer con acciones */}
           <div style={styles.viewerFooter}>
@@ -1066,27 +956,11 @@ const styles = {
     padding: `${spacing.lg}px ${spacing.xl}px`,
     color: colors.textDim, fontSize: font.base, textAlign: 'center',
   },
-  dateHeader: {
-    fontSize: font.sm, fontWeight: 600, color: colors.textMuted,
-    padding: `${spacing.sm}px ${spacing.xl}px`,
-    textTransform: 'capitalize',
-  },
-  grid: {
-    display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 2,
-    padding: '0 2px',
-  },
-  gridItem: {
-    position: 'relative', aspectRatio: '1', overflow: 'hidden', cursor: 'pointer',
-    background: colors.bgCard,
-  },
-  gridImg: {
-    width: '100%', height: '100%', objectFit: 'cover', display: 'block',
-  },
   // Viewer overlay
   viewer: {
     position: 'fixed', inset: 0, background: '#000',
     zIndex: 100, display: 'flex', flexDirection: 'column',
-    fontFamily: font.family, overscrollBehavior: 'contain',
+    fontFamily: font.family, overscrollBehavior: 'contain', touchAction: 'none',
   },
   viewerHeader: {
     display: 'flex', alignItems: 'center',
@@ -1128,38 +1002,9 @@ const styles = {
     transformOrigin: 'center center',
     willChange: 'transform',
   },
-  thumbStripWrap: {
-    position: 'relative', flexShrink: 0,
-    background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(12px)',
-  },
-  // Fixed selector frame, centred horizontally; thumbnails scroll beneath it.
-  thumbSelector: {
-    position: 'absolute', top: 8, left: '50%', marginLeft: -28,
-    width: 56, height: 56, border: '2px solid white', borderRadius: 6,
-    boxSizing: 'border-box', pointerEvents: 'none', zIndex: 2,
-  },
-  thumbStrip: {
-    display: 'flex', flexDirection: 'row', gap: 3,
-    overflowX: 'auto', overflowY: 'hidden',
-    padding: '8px 0 4px',
-    // Side padding so the first/last thumbnail can scroll under the centred selector.
-    paddingInline: 'calc(50% - 28px)',
-    scrollPaddingInline: 'calc(50% - 28px)',
-    scrollbarWidth: 'none',
-    scrollSnapType: 'x mandatory',
-  },
-  thumbItem: {
-    width: 56, height: 56, flexShrink: 0,
-    borderRadius: 6, overflow: 'hidden', cursor: 'pointer',
-    boxSizing: 'border-box', opacity: 0.5,
-    transition: 'opacity 0.2s ease',
-    scrollSnapAlign: 'center',
-  },
-  thumbItemActive: {
-    opacity: 1,
-  },
-  thumbItemImg: {
-    width: '100%', height: '100%', objectFit: 'cover', display: 'block',
+  viewerPlaceholder: {
+    position: 'absolute', width: '100%', height: '100%', objectFit: 'contain',
+    filter: 'blur(8px)', opacity: 0.6, pointerEvents: 'none',
   },
   actionBtn: {
     display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -1192,7 +1037,7 @@ const styles = {
     width: '100%', background: colors.bgCard,
     borderRadius: '16px 16px 0 0',
     padding: '12px 16px 32px',
-    maxHeight: '75vh', overflowY: 'auto',
+    maxHeight: '75vh', overflowY: 'auto', overscrollBehavior: 'contain', touchAction: 'pan-y',
     display: 'flex', flexDirection: 'column', gap: 12,
     fontFamily: font.family,
   },
@@ -1245,25 +1090,6 @@ const styles = {
     fontSize: font.sm, fontWeight: 600, color: colors.textWhite,
     background: 'none', border: 'none', cursor: 'pointer',
     padding: '4px 0', fontFamily: font.family,
-  },
-  gridItemSelected: {
-    opacity: 0.75,
-  },
-  checkOverlay: {
-    position: 'absolute', inset: 0,
-    border: '2px solid transparent', borderRadius: 0,
-    display: 'flex', alignItems: 'flex-start', justifyContent: 'flex-end',
-    padding: 4, pointerEvents: 'none',
-  },
-  checkOverlayActive: {
-    border: `2px solid ${colors.active}`,
-    background: 'rgba(99,102,241,0.15)',
-  },
-  checkMark: {
-    width: 20, height: 20, borderRadius: '50%',
-    background: colors.active, color: colors.black,
-    fontSize: 11, fontWeight: 700,
-    display: 'flex', alignItems: 'center', justifyContent: 'center',
   },
   selectionBar: {
     position: 'fixed', bottom: 0, left: 0, right: 0, zIndex: 50,

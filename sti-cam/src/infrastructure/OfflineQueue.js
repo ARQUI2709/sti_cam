@@ -14,6 +14,7 @@
  * readable — loadQueue rehydrates them and drops any whose bytes are dead.
  */
 
+import { clearImages } from './DriveImages.js';
 import { logger } from './Logger.js';
 
 const DB_NAME = 'sti-cam-offline';
@@ -34,8 +35,21 @@ function openDB() {
 /**
  * Persist a photo to the offline queue.
  * Converts the Blob to ArrayBuffer so the bytes survive iOS PWA sessions.
+ * Pending photos come first: if storage is full, the saved Drive images (which can
+ * be downloaded again) are dropped to make room.
  */
 export async function saveToQueue(photo) {
+  try {
+    await putInQueue(photo);
+  } catch (e) {
+    if (e?.name !== 'QuotaExceededError') throw e;
+    logger.warn('[offline-queue] storage full — clearing saved Drive images and retrying');
+    await clearImages();
+    await putInQueue(photo);
+  }
+}
+
+async function putInQueue(photo) {
   const buffer = await photo.blob.arrayBuffer();
   const mimeType = photo.blob.type || 'image/jpeg';
 
@@ -56,6 +70,7 @@ export async function saveToQueue(photo) {
     });
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error); // running out of space only fires abort
   });
 }
 
