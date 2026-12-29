@@ -11,11 +11,14 @@ export const colors = {
   borderLight: '#374151',
   text:        '#E5E7EB',
   textMuted:   '#9CA3AF',
-  textDim:     '#6B7280',
+  textDim:     '#8E96A3',
   textWhite:   '#F9FAFB',
+  // accent* are near-black SURFACE colors: never use them for text, icons or
+  // progress on the dark background (unreadable). Use `active` for those.
   accent:      '#202020ff',
   accentLight: '#2b2a2aff',
   accentGlow:  '#303030',
+  active:      '#7DD3FC',
   success:     '#22C55E',
   successBg:   '#1A1F1A',
   successBorder: '#22472A',

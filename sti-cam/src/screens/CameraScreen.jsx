@@ -23,6 +23,7 @@ export default function CameraScreen({
   const projectInfo = getProject(project);
   const uploadingCount = queue.filter((q) => q.status === 'uploading').length;
   const pendingCount = queue.filter((q) => q.status === 'pending').length;
+  const activeCount = uploadingCount + pendingCount;
   const doneCount = queue.filter((q) => q.status === 'done').length;
 
   // Clear thumbnail once all uploads are settled
@@ -126,8 +127,8 @@ export default function CameraScreen({
             {lastThumb && (
               <div onClick={() => setShowQueue(true)} style={styles.lastThumb}>
                 <img src={lastThumb} alt="" style={styles.thumbImg} />
-                {uploadingCount > 0 && (
-                  <div style={styles.thumbBadge}>{uploadingCount}</div>
+                {activeCount > 0 && (
+                  <div style={styles.thumbBadge}>{activeCount}</div>
                 )}
               </div>
             )}
@@ -145,10 +146,10 @@ export default function CameraScreen({
               style={styles.miniStatus}
               aria-label="Ver cola de subida y enlaces"
             >
-              <span style={{ color: uploadingCount > 0 ? colors.accent : colors.success, fontSize: 11, fontWeight: 600 }}>
-                {uploadingCount > 0 ? `⬆${uploadingCount}` : '✓'}
+              <span style={{ color: activeCount > 0 ? colors.active : colors.success, fontSize: 16, fontWeight: 700 }}>
+                {activeCount > 0 ? `⬆${activeCount}` : '✓'}
               </span>
-              <span style={{ color: colors.textMuted, fontSize: 10 }}>
+              <span style={{ color: colors.text, fontSize: 12 }}>
                 {doneCount}/{queue.length}
               </span>
             </button>
@@ -227,8 +228,8 @@ const styles = {
   thumbBadge: {
     position: 'absolute', top: -6, right: -6,
     minWidth: 18, height: 18, borderRadius: 9,
-    background: colors.accent, color: 'white',
-    fontSize: 10, fontWeight: 700,
+    background: colors.active, color: colors.black,
+    fontSize: 12, fontWeight: 700,
     display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 4px',
   },
   miniStatus: {
@@ -254,7 +255,7 @@ const styles = {
   },
   spinner: {
     width: 36, height: 36, border: '3px solid rgba(255,255,255,0.2)',
-    borderTopColor: colors.accent, borderRadius: '50%',
+    borderTopColor: colors.active, borderRadius: '50%',
     animation: 'spin 0.8s linear infinite',
   },
 };

@@ -99,12 +99,12 @@ const styles = {
   },
   img: { width: '100%', height: '100%', objectFit: 'cover', display: 'block' },
   progress: {
-    width: '100%', height: 3, borderRadius: 3,
+    width: '100%', height: 5, borderRadius: 3,
     background: colors.borderLight, overflow: 'hidden', marginTop: 4,
   },
   progressFill: {
     height: '100%',
-    background: `linear-gradient(90deg, ${colors.accent}, #A11212)`,
+    background: colors.active,
     borderRadius: 3, transition: 'width 0.3s ease',
   },
 };

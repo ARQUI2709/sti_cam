@@ -75,7 +75,7 @@ export default function ProjectSelector({ selected, onSelect }) {
                   >
                     <span>{p.icon}</span>
                     <span style={{ flex: 1 }}>{p.name}</span>
-                    {selected === p.id && <span style={{ color: colors.accent, fontWeight: 700 }}>✓</span>}
+                    {selected === p.id && <span style={{ color: colors.active, fontWeight: 700 }}>✓</span>}
                   </button>
                   <button onClick={() => setConfirmDelete(p.id)} style={styles.deleteBtn}>✕</button>
                 </>

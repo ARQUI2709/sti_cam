@@ -62,7 +62,7 @@ export default function DebugOverlay({ onClose }) {
 
 function colorFor(level) {
   if (level === 'error') return colors.error;
-  if (level === 'warn') return colors.accent;
+  if (level === 'warn') return colors.warning;
   return colors.text;
 }
 

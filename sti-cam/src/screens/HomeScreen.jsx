@@ -103,10 +103,6 @@ const CamIconSmall = () => (
   <img src={logoImg} alt="STI-Cam" style={{ width: 36, height: 36, objectFit: 'contain'}} />
 );
 
-const CamIconLarge = () => (
-  <img src={cameraImg} alt="Cámara" style={{ width: 48, height: 48, objectFit: 'contain', filter: WHITE_FILTER }} />
-);
-
 // One link per line
 function joinLinks(photos) {
   return photos.map((p) => driveLink(p.id, p.webViewLink)).join('\n');
@@ -166,7 +162,7 @@ export default function HomeScreen({
       enqueueUpload(photo);
     }
   }, [selectedProject, project, sessionCount, addToQueue, enqueueUpload]);
-  const uploadingCount = queue.filter((q) => q.status === 'uploading').length;
+  const activeCount = queue.filter((q) => q.status === 'uploading' || q.status === 'pending').length;
   const doneCount = queue.filter((q) => q.status === 'done').length;
 
   const [photos, setPhotos] = useState([]);
@@ -519,8 +515,8 @@ export default function HomeScreen({
           <span style={styles.headerTitle}>STI-Cam</span>
         </div>
         <div style={styles.headerRight}>
-          {uploadingCount > 0 && (
-            <span style={styles.countBadge}>{uploadingCount}</span>
+          {activeCount > 0 && (
+            <span style={styles.countBadge}>⬆ {activeCount}</span>
           )}
           <div style={styles.driveBadge}>
             <span style={{ ...styles.driveDot, background: (!user || !GOOGLE_CLIENT_ID || isOffline) ? colors.error : sessionExpired ? colors.warning : colors.success }} />
@@ -543,58 +539,34 @@ export default function HomeScreen({
 
       {/* Camera Button */}
       <div style={styles.cameraSection}>
-        <div style={styles.cameraRow}>
-          {/* Capture */}
-          <div style={styles.cameraCol}>
-            <button
-              onClick={onOpenCamera}
-              disabled={!selectedProject}
-              style={{
-                ...styles.cameraBtn,
-                ...(selectedProject ? {} : styles.cameraBtnOff),
-              }}
-            >
-              <CamIconLarge />
-            </button>
-            <p style={styles.cameraLabel}>
-              {!selectedProject
-                ? 'Selecciona un proyecto primero'
-                : sessionCount === 0
-                ? 'Abrir camara'
-                : 'Continuar captura'}
-            </p>
-          </div>
-
-          {/* Gallery import */}
-          <div style={styles.cameraCol}>
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              disabled={!selectedProject}
-              style={{
-                ...styles.cameraBtn,
-                ...(selectedProject ? {} : styles.cameraBtnOff),
-              }}
-              title={selectedProject ? 'Importar de galería' : 'Selecciona un proyecto primero'}
-            >
-              <img src={galleryIcon} alt="Galería" style={styles.galleryIconImg} />
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              multiple
-              style={{ display: 'none' }}
-              onChange={handleGalleryFile}
-            />
-            <p style={styles.cameraLabel}>
-              {!selectedProject
-                ? 'Selecciona un proyecto primero'
-                : 'Importar foto'}
-            </p>
-          </div>
-        </div>
+        {/* Gallery import — the main action */}
+        <button
+          onClick={() => fileInputRef.current?.click()}
+          disabled={!selectedProject}
+          style={{ ...styles.cameraBtn, ...(selectedProject ? {} : styles.cameraBtnOff) }}
+          aria-label="Importar fotos"
+        >
+          <img src={galleryIcon} alt="" style={styles.galleryIconImg} />
+        </button>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          style={{ display: 'none' }}
+          onChange={handleGalleryFile}
+        />
+        <p style={styles.cameraLabel}>
+          {selectedProject ? 'Importar fotos' : 'Selecciona un proyecto primero'}
+        </p>
         {project && (
           <p style={styles.cameraDest}>STI-Fotos / {project.name}</p>
+        )}
+        {selectedProject && (
+          <button onClick={onOpenCamera} style={styles.cameraSecondary}>
+            <img src={cameraImg} alt="" style={styles.cameraSecondaryIcon} />
+            Tomar foto
+          </button>
         )}
       </div>
 
@@ -602,7 +574,7 @@ export default function HomeScreen({
       {queue.length > 0 && (
         <UploadStatusBar
           queue={queue}
-          uploadingCount={uploadingCount}
+          activeCount={activeCount}
           doneCount={doneCount}
           offlineCount={offlineCount}
           onRetry={onRetrySync}
@@ -980,8 +952,8 @@ const styles = {
   headerTitle: { fontSize: font.xl, fontWeight: 700, color: colors.textWhite },
   headerRight: { display: 'flex', alignItems: 'center', gap: spacing.sm },
   countBadge: {
-    fontSize: font.sm, color: colors.textWhite, background: colors.accent,
-    padding: '2px 8px', borderRadius: radius.xl, fontWeight: 600,
+    fontSize: font.lg, color: colors.black, background: colors.active,
+    padding: '3px 10px', borderRadius: radius.xl, fontWeight: 700,
   },
   driveBadge: {
     display: 'flex', alignItems: 'center', gap: 6, fontSize: font.sm,
@@ -1036,16 +1008,13 @@ const styles = {
     display: 'flex', flexDirection: 'column', alignItems: 'center',
     padding: `${spacing.xxl}px ${spacing.xl}px ${spacing.lg}px`, gap: spacing.sm + 2,
   },
-  cameraRow: {
-    width: '100%',
-    display: 'flex', alignItems: 'flex-start', justifyContent: 'center',
-    gap: spacing.xl,
+  cameraSecondary: {
+    display: 'flex', alignItems: 'center', gap: spacing.sm,
+    minHeight: 40, padding: '0 16px', borderRadius: radius.round,
+    background: 'transparent', border: `1px solid ${colors.borderLight}`,
+    color: colors.textMuted, fontSize: font.md, fontFamily: font.family, cursor: 'pointer',
   },
-  cameraCol: {
-    flex: 1, maxWidth: 160,
-    display: 'flex', flexDirection: 'column', alignItems: 'center',
-    gap: spacing.sm + 2,
-  },
+  cameraSecondaryIcon: { width: 18, height: 18, filter: WHITE_FILTER, opacity: 0.7 },
   galleryIconImg: {
     width: 48, height: 48, objectFit: 'contain',
     borderRadius: '24%', overflow: 'hidden', filter: WHITE_FILTER,
@@ -1090,7 +1059,7 @@ const styles = {
   },
   spinner: {
     width: 28, height: 28, border: '3px solid rgba(255,255,255,0.15)',
-    borderTopColor: colors.accent, borderRadius: '50%',
+    borderTopColor: colors.active, borderRadius: '50%',
     animation: 'spin 0.8s linear infinite',
   },
   galleryEmpty: {
@@ -1128,7 +1097,7 @@ const styles = {
   },
   viewerBack: {
     width: 36, height: 36, borderRadius: '50%',
-    background: colors.bg, border: 'none', color: colors.accent,
+    background: colors.bg, border: 'none', color: colors.textWhite,
     fontSize: 24, cursor: 'pointer',
     display: 'flex', alignItems: 'center', justifyContent: 'center',
     flexShrink: 0,
@@ -1263,7 +1232,7 @@ const styles = {
     padding: '10px 14px', fontSize: font.sm, color: colors.textMuted,
   },
   infoMapLink: {
-    marginLeft: 'auto', fontSize: font.sm, color: colors.accent,
+    marginLeft: 'auto', fontSize: font.sm, color: colors.active,
     textDecoration: 'none', fontWeight: 500,
   },
   infoCloseBtn: {
@@ -1274,7 +1243,7 @@ const styles = {
   },
   // Select mode
   selectToggleBtn: {
-    fontSize: font.sm, fontWeight: 600, color: colors.accent,
+    fontSize: font.sm, fontWeight: 600, color: colors.textWhite,
     background: 'none', border: 'none', cursor: 'pointer',
     padding: '4px 0', fontFamily: font.family,
   },
@@ -1288,12 +1257,12 @@ const styles = {
     padding: 4, pointerEvents: 'none',
   },
   checkOverlayActive: {
-    border: `2px solid ${colors.accent}`,
+    border: `2px solid ${colors.active}`,
     background: 'rgba(99,102,241,0.15)',
   },
   checkMark: {
     width: 20, height: 20, borderRadius: '50%',
-    background: colors.accent, color: 'white',
+    background: colors.active, color: colors.black,
     fontSize: 11, fontWeight: 700,
     display: 'flex', alignItems: 'center', justifyContent: 'center',
   },

@@ -1,6 +1,7 @@
 import { colors, radius } from '../styles/theme';
 
-export default function UploadStatusBar({ queue, uploadingCount, doneCount, offlineCount, onRetry, onOpen }) {
+export default function UploadStatusBar({ queue, activeCount, doneCount, offlineCount, onRetry, onOpen }) {
+  const errorCount = queue.filter((q) => q.status === 'error').length;
   const hasLinks = queue.some((q) => q.status === 'done' && q.driveFileId);
 
   return (
@@ -15,7 +16,8 @@ export default function UploadStatusBar({ queue, uploadingCount, doneCount, offl
                 marginLeft: i > 0 ? -10 : 0,
                 opacity: 1 - i * 0.2,
                 border: `2px solid ${
-                  q.status === 'uploading' ? colors.accent
+                  q.status === 'uploading' || q.status === 'pending' ? colors.active
+                  : q.status === 'error' ? colors.error
                   : q.status === 'offline' ? '#f0a030'
                   : colors.success
                 }`,
@@ -25,17 +27,21 @@ export default function UploadStatusBar({ queue, uploadingCount, doneCount, offl
             ))}
           </span>
           <span style={styles.text}>
-            {offlineCount > 0 ? (
+            {activeCount > 0 ? (
+              <span style={styles.remaining}>
+                Faltan <span style={styles.remainingCount}>{activeCount}</span>
+              </span>
+            ) : offlineCount > 0 ? (
               <span style={{ color: '#f0a030', fontSize: 13, fontWeight: 500 }}>
                 ⏳ {offlineCount} en cola
               </span>
             ) : (
-              <span style={{ color: uploadingCount > 0 ? colors.accent : colors.success, fontSize: 13, fontWeight: 500 }}>
-                {uploadingCount > 0 ? `⬆ ${uploadingCount} subiendo...` : '✓ Todo listo'}
+              <span style={{ color: errorCount > 0 ? colors.error : colors.success, fontSize: 13, fontWeight: 500 }}>
+                {errorCount > 0 ? `✗ ${errorCount} con error` : '✓ Todo listo'}
               </span>
             )}
-            <span style={{ fontSize: 11, color: colors.textDim }}>
-              {doneCount}/{queue.length} en Drive
+            <span style={{ fontSize: activeCount > 0 ? 13 : 11, color: activeCount > 0 ? colors.text : colors.textDim }}>
+              {doneCount} de {queue.length} en Drive
             </span>
           </span>
           <span style={styles.hint}>{hasLinks && offlineCount === 0 ? 'Ver enlaces ›' : '›'}</span>
@@ -46,6 +52,11 @@ export default function UploadStatusBar({ queue, uploadingCount, doneCount, offl
           </button>
         )}
       </div>
+      {activeCount > 0 && (
+        <div style={styles.track}>
+          <div style={{ ...styles.fill, width: `${(doneCount / queue.length) * 100}%` }} />
+        </div>
+      )}
     </div>
   );
 }
@@ -66,6 +77,10 @@ const styles = {
   thumbStack: { display: 'flex', alignItems: 'center' },
   thumb: { width: 32, height: 32, borderRadius: 6, overflow: 'hidden', flexShrink: 0 },
   img: { width: '100%', height: '100%', objectFit: 'cover', display: 'block' },
+  remaining: { fontSize: 15, fontWeight: 600, color: colors.textWhite },
+  remainingCount: { fontSize: 24, fontWeight: 700, color: colors.active, lineHeight: 1.1 },
+  track: { height: 5, marginTop: 8, borderRadius: 3, background: colors.borderLight, overflow: 'hidden' },
+  fill: { height: '100%', borderRadius: 3, background: colors.active, transition: 'width 0.3s ease' },
   text: { display: 'flex', flexDirection: 'column', gap: 1 },
   retryBtn: {
     padding: '5px 12px', marginRight: 14, borderRadius: radius.sm,
