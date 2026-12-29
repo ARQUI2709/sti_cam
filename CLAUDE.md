@@ -53,6 +53,8 @@ Screens (AuthScreen, HomeScreen, CameraScreen)
 - Token + user persisted in `localStorage` key `sti-cam-auth`; restored on load even if expired (offline-safe)
 - **PWA silent renewal is intentionally disabled**: `getAccessToken()` detects `display-mode: standalone` and throws `interaction_required` instead of attempting `prompt:'none'` (which the browser blocks in installed PWAs). The module-level `silentRenewalFailed` flag short-circuits further silent attempts. It resets on sign-out (`revokeToken`) or token clear (`clearToken`)
 - Background API callers (thumbnail loading, Drive helpers) call `getAccessToken()` with no args; user-initiated actions pass `forceConsent=true` to force a popup
+- The only scope is `drive.file` (the Sheets API accepts it). Adding a sensitive scope would require Google verification for the published OAuth app
+- `public/privacidad.html` is the privacy policy linked from the OAuth consent screen and AuthScreen. Keep it true: update it whenever what the app accesses, stores or shares changes
 
 **Offline resilience:**
 - `App.jsx` owns the sync orchestration: listens to `online`, `offline`, and `visibilitychange` events

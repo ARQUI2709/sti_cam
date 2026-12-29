@@ -123,6 +123,7 @@ export default function AuthScreen({ onSignIn, savedUser, isOffline }) {
           </>
         )}
       </div>
+      <a href="privacidad.html" style={styles.privacy}>Política de privacidad</a>
       <Footer />
     </div>
   );
@@ -193,4 +194,5 @@ const styles = {
     whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
   },
   note: { fontSize: font.sm, color: colors.textDim, textAlign: 'center' },
+  privacy: { fontSize: font.sm, color: colors.textMuted, textAlign: 'center', padding: spacing.sm },
 };

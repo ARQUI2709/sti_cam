@@ -113,27 +113,21 @@ function isPWA() {
  * Solicita token de acceso al usuario.
  *
  * @param {object} options
- * @param {boolean} options.forceConsent  — show consent screen (re-auth)
  * @param {boolean} options.silent        — use prompt:'none' (no UI, background renewal)
  *
  * Prompt logic:
  *   silent=true           → prompt:'none'  (no popup, cookie-based renewal)
- *   forceConsent=true      → prompt:'consent' (force re-consent)
- *   otherwise              → prompt:''      (default: shows account picker if needed)
+ *   otherwise              → prompt:''      (Google only asks for what is missing: the
+ *                            account, or permissions not granted yet)
  *
  * IMPORTANT: For user-initiated sign-in, do NOT pass silent=true.
  *            silent=true is ONLY for background token renewal.
  */
-export function requestAccessToken({ forceConsent = false, silent = false } = {}) {
+export function requestAccessToken({ silent = false } = {}) {
   return new Promise((resolve, reject) => {
-    let prompt;
-    if (silent) {
-      prompt = 'none';
-    } else if (forceConsent) {
-      prompt = 'consent';
-    } else {
-      prompt = '';  // default — GIS decides (account picker if multiple accounts)
-    }
+    const prompt = silent ? 'none' : '';
+    // Skip the account picker when renewing (sign-out clears the saved user)
+    const email = getSavedUser()?.email;
 
     let timer = null;
     if (silent) {
@@ -144,12 +138,13 @@ export function requestAccessToken({ forceConsent = false, silent = false } = {}
 
     const clearTimer = () => { if (timer) clearTimeout(timer); };
 
-    logger.log('[auth] requestAccessToken', { prompt, isPWA: isPWA(), forceConsent, silent });
+    logger.log('[auth] requestAccessToken', { prompt, isPWA: isPWA(), silent });
 
     tokenClient = window.google.accounts.oauth2.initTokenClient({
       client_id: GOOGLE_CLIENT_ID,
       scope: GOOGLE_SCOPES,
       prompt,
+      ...(email && { login_hint: email }),
       callback: (response) => {
         if (response.error) {
           clearTimer();
@@ -223,8 +218,8 @@ export async function getAccessToken(forceConsent = false) {
 
   if (forceConsent) {
     // User gesture — always show popup
-    const result = await requestAccessToken({ forceConsent: true });
-    logger.log('[auth] consent renewal succeeded');
+    const result = await requestAccessToken();
+    logger.log('[auth] user-initiated renewal succeeded');
     return result.accessToken;
   }
 

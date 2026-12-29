@@ -17,8 +17,9 @@
 export const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
 
 export const GOOGLE_SCOPES = [
-  'https://www.googleapis.com/auth/drive.file',        // Drive files created by the app
-  'https://www.googleapis.com/auth/spreadsheets',      // Create & update Sheets
+  // Files created by the app. The Sheets API accepts it too, so don't add the
+  // `spreadsheets` scope: Google treats it as sensitive and requires verification.
+  'https://www.googleapis.com/auth/drive.file',
 ].join(' ');
 
 export const GOOGLE_DISCOVERY_DOC = 'https://www.googleapis.com/discovery/v1/apis/drive/v3/rest';
