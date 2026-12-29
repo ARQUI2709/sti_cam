@@ -3,9 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#19181e" />
+  <meta name="theme-color" content="#000000" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <!-- Not black-translucent: iOS 26+ blurs whatever an installed app draws under the
+       status bar, header included. iOS reads this only when the app is added to the
+       Home Screen, so existing installs must be removed and added again. -->
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
   <link rel="icon" type="image/svg+xml" href="/sti_cam/icon.svg" />
   <link rel="apple-touch-icon" href="/sti_cam/icon.png" />
   <link rel="manifest" href="/sti_cam/manifest.json" />
@@ -16,7 +19,7 @@
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       font-family: 'DM Sans', system-ui, sans-serif;
-      background: #19181e;
+      background: #000;
       color: #E5E7EB;
       overflow-x: hidden;
       -webkit-tap-highlight-color: transparent;

@@ -565,7 +565,7 @@ export default function HomeScreen({
         {selectedProject && (
           <button onClick={onOpenCamera} style={styles.cameraSecondary}>
             <img src={cameraImg} alt="" style={styles.cameraSecondaryIcon} />
-            Tomar foto
+            Tomar foto con GPS
           </button>
         )}
       </div>
@@ -1092,8 +1092,7 @@ const styles = {
     display: 'flex', alignItems: 'center',
     padding: '10px 8px 8px',
     paddingTop: 'max(10px, env(safe-area-inset-top, 0px))',
-    flexShrink: 0, background: 'rgba(0,0,0,0.6)',
-    backdropFilter: 'blur(12px)',
+    flexShrink: 0, background: colors.bg,
   },
   viewerBack: {
     width: 36, height: 36, borderRadius: '50%',

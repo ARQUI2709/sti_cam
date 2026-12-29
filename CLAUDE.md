@@ -67,6 +67,8 @@ Standalone Node package (own `package.json`): a local, read-only stdio MCP serve
 - `OfflineQueue.js`: IndexedDB v1, stores photos as ArrayBuffers. Has backward-compatible handling for corrupted Blob entries from a previous schema
 - `Logger.js`: Ring buffer (last 200 entries), subscribable. Mirrored to console. Accessible in-app via the ⓘ button (bottom-right) → `DebugOverlay`
 - `GoogleSheets.js`: Each project gets one sheet named `STI_000_{ProjectName}`. `syncSheetFromDrive()` backfills rows for photos uploaded before the sheet existed
+- iOS status bar: `index.html` uses `black`, not `black-translucent`, because iOS 26+ blurs content drawn under the status bar in installed PWAs. Keep top bars opaque. The value is read only at install time
+- HomeScreen: importing is the main action; "Tomar foto con GPS" (CameraScreen) stays because it stores the device location, which the iOS picker's own "Take Photo" does not
 - Workbox service worker caches all app assets. All `googleapis.com`, `accounts.google.com`, and `oauth2.googleapis.com` URLs are `NetworkOnly` — never cached
 
 ### Google Cloud requirements

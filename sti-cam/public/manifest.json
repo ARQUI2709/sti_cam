@@ -5,8 +5,8 @@
   "start_url": "/sti_cam/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#19181e",
-  "theme_color": "#19181e",
+  "background_color": "#000000",
+  "theme_color": "#000000",
   "icons": [
     {
       "src": "/sti_cam/icon.svg",

@@ -191,7 +191,7 @@ const styles = {
   topBar: {
     position: 'absolute', top: 0, left: 0, right: 0, zIndex: 20,
     display: 'flex', alignItems: 'center', gap: 10,
-    padding: 'max(52px, calc(env(safe-area-inset-top, 0px) + 12px)) 16px 12px',
+    padding: 'calc(env(safe-area-inset-top, 0px) + 12px) 16px 12px',
     background: 'linear-gradient(to bottom, rgba(0,0,0,0.6), transparent)',
   },
   closeBtn: {
